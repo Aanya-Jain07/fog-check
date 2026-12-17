@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fog check</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    body { margin: 0; font-family: Arial, sans-serif; }
+    header { padding: 12px 16px; background: #1f3a4d; color: white; }
+    header h1 { margin: 0; font-size: 20px; }
+    header p { margin: 4px 0 0; font-size: 14px; }
+    #map { height: 75vh; }
+    #advice { padding: 10px 16px; font-weight: bold; }
+.key { margin: 0; padding: 0 16px 8px; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header>
+    
+    <h1>Fog check</h1>
+    <p>Greater Noida to Delhi (Live Forecast)</p>
+    <button id="report">Report fog</button>
+  </header>
+  <div id="advice">Checking for fog...</div>
+<p class="key">Green: clear. Orange: some fog. Red: dense fog.</p>
+  <div id="map"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const map = L.map("map").setView([28.55, 77.39], 11);
+
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap contributors"
+    }).addTo(map);
+
+    // made-up values for now, real ones will come from our API
+    const parts = [
+      { from: [28.4647, 77.5110], to: [28.5567, 77.3228], color: "red", text: "Dense fog" },
+      { from: [28.5567, 77.3228], to: [28.6127, 77.2773], color: "orange", text: "Some fog" }
+    ];
+    let lowest = Infinity;
+let failed = false;
+
+function updateAdvice() {
+  let message = "No significant fog forecast right now. Stay alert.";
+  if (failed) message = "Could not check the whole route.";
+  if (lowest < 1000) message = "Some fog on this route. Drive slowly.";
+  if (lowest < 200) message = "Dense fog. Delay your trip if you can.";
+  document.getElementById("advice").textContent = message;
+}
+    async function showPart(part) {
+  const lat = (part.from[0] + part.to[0]) / 2;
+  const lon = (part.from[1] + part.to[1]) / 2;
+  const url = "https://api.open-meteo.com/v1/forecast?latitude=" + lat +
+              "&longitude=" + lon + "&current=visibility";
+
+  const line = L.polyline([part.from, part.to], { color: "gray", weight: 7 })
+    .addTo(map);
+   try {
+    const roadUrl = "https://router.project-osrm.org/route/v1/driving/" +
+      part.from[1] + "," + part.from[0] + ";" +
+      part.to[1] + "," + part.to[0] +
+      "?overview=full&geometries=geojson";
+
+    const roadResponse = await fetch(roadUrl);
+    const roadData = await roadResponse.json();
+
+    // OSRM gives longitude first, Leaflet wants latitude first
+    const points = roadData.routes[0].geometry.coordinates.map(p => [p[1], p[0]]);
+    line.setLatLngs(points);
+  } catch (error) {
+    console.log("Road not loaded, keeping the straight line");
+  }
+  try {
+    const response = await fetch(url);
+    const data = await response.json();
+    const metres = data.current.visibility;
+        lowest = Math.min(lowest, metres);
+    updateAdvice();
+
+    let color = "green";
+    let text = "Clear enough";
+    if (metres < 1000) { color = "orange"; text = "Some fog"; }
+    if (metres < 200) { color = "red"; text = "Dense fog"; }
+
+    line.setStyle({ color: color });
+    line.bindPopup(text + " (visibility about " + Math.round(metres) + " m)");
+  } catch (error) {
+    line.bindPopup("Could not load weather data");
+        failed = true;
+    updateAdvice();
+  }
+}
+
+parts.forEach(showPart);
+    const button = document.getElementById("report");
+let reporting = false;
+
+button.onclick = function () {
+  reporting = true;
+  button.textContent = "Now tap the map";
+};
+
+const saved = JSON.parse(localStorage.getItem("reports") || "[]");
+// keep only reports from the last hour
+const reports = saved.filter(r => Date.now() - r.time < 60 * 60 * 1000);
+reports.forEach(drawReport);
+
+function drawReport(r) {
+  const time = new Date(r.time).toLocaleTimeString();
+  L.circleMarker([r.lat, r.lng], { radius: 12, color: "purple", fillOpacity: 1 })
+    .bindPopup("Fog reported at " + time)
+    .addTo(map);
+}
+
+map.on("click", function (e) {
+  if (!reporting) return;
+
+  const report = { lat: e.latlng.lat, lng: e.latlng.lng, time: Date.now() };
+  reports.push(report);
+  localStorage.setItem("reports", JSON.stringify(reports));
+  drawReport(report);
+
+  reporting = false;
+  button.textContent = "Report fog";
+});
+  </script>
+</body>
+</html>
